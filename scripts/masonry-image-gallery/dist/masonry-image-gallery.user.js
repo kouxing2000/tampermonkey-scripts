@@ -1,16 +1,19 @@
 // ==UserScript==
 // @name         Masonry Image Gallery
 // @namespace    https://github.com/kouxing2000/tampermonkey-scripts
-// @version      1.1.0
+// @version      1.2.0
 // @author       kouxing2000
-// @description  View all images on any page as a smooth Pinterest-style masonry wall, with lightbox + keyboard nav. Toggle with Ctrl+Alt+G.
+// @description  View all images on any page as a smooth Pinterest-style masonry wall, with lightbox + keyboard nav. Download single images, or select many and save them individually or as a zip. Toggle with Ctrl+Alt+G.
 // @license      MIT
 // @downloadURL  https://raw.githubusercontent.com/kouxing2000/tampermonkey-scripts/main/scripts/masonry-image-gallery/dist/masonry-image-gallery.user.js
 // @updateURL    https://raw.githubusercontent.com/kouxing2000/tampermonkey-scripts/main/scripts/masonry-image-gallery/dist/masonry-image-gallery.user.js
 // @match        *://*/*
+// @connect      *
+// @grant        GM_download
 // @grant        GM_getValue
 // @grant        GM_registerMenuCommand
 // @grant        GM_setValue
+// @grant        GM_xmlhttpRequest
 // @run-at       document-idle
 // @noframes
 // ==/UserScript==
@@ -22,6 +25,8 @@
   const MIN_SIZE = 80;
   const DEFAULT_COL_WIDTH = 240;
   const GAP = 12;
+  const DOWNLOAD_CONCURRENCY = 5;
+  const ZIP_FILENAME = "images";
   function bestFromSrcset(srcset) {
     if (!srcset) return null;
     let best = null;
@@ -73,6 +78,131 @@
   function matchesShortcut(e, shortcut) {
     return e.ctrlKey === true && e.altKey === true && e.shiftKey === false && e.metaKey === false && e.code === shortcut.code;
   }
+  function filenameFromUrl(url, index = 0) {
+    const ordinal = String(index + 1).padStart(3, "0");
+    let name = "";
+    try {
+      const u = new URL(url);
+      if (u.protocol === "data:") {
+        const m = /^data:image\/([a-z0-9.+-]+)/i.exec(url);
+        const ext = m ? m[1].toLowerCase().replace("jpeg", "jpg").replace(/[^a-z0-9]/g, "") : "png";
+        return `image-${ordinal}.${ext || "png"}`;
+      }
+      name = decodeURIComponent(u.pathname.split("/").pop() || "");
+    } catch (e) {
+      name = (url || "").split(/[?#]/)[0].split("/").pop() || "";
+    }
+    name = name.replace(/[^\w.\-]+/g, "_").replace(/^[_.]+|_+$/g, "");
+    if (!/\.[a-z0-9]{2,5}$/i.test(name)) {
+      const stem = name.replace(/\.+$/, "") || `image-${ordinal}`;
+      name = `${stem}.jpg`;
+    }
+    return name;
+  }
+  function uniquifyNames(names) {
+    const seen = /* @__PURE__ */ new Map();
+    return names.map((raw) => {
+      const key = raw.toLowerCase();
+      const n = seen.get(key) || 0;
+      seen.set(key, n + 1);
+      if (n === 0) return raw;
+      const dot = raw.lastIndexOf(".");
+      const stem = dot > 0 ? raw.slice(0, dot) : raw;
+      const ext = dot > 0 ? raw.slice(dot) : "";
+      return `${stem}-${n}${ext}`;
+    });
+  }
+  let CRC_TABLE = null;
+  function crcTable() {
+    if (CRC_TABLE) return CRC_TABLE;
+    const t = new Uint32Array(256);
+    for (let n = 0; n < 256; n++) {
+      let c = n;
+      for (let k = 0; k < 8; k++) c = c & 1 ? 3988292384 ^ c >>> 1 : c >>> 1;
+      t[n] = c >>> 0;
+    }
+    CRC_TABLE = t;
+    return t;
+  }
+  function crc32(bytes) {
+    const t = crcTable();
+    let c = 4294967295;
+    for (let i = 0; i < bytes.length; i++) c = t[(c ^ bytes[i]) & 255] ^ c >>> 8;
+    return (c ^ 4294967295) >>> 0;
+  }
+  const DOS_TIME = 0;
+  const DOS_DATE = 33;
+  function buildZip(files) {
+    const enc = new TextEncoder();
+    const parts = [];
+    const central = [];
+    let offset = 0;
+    for (const f of files) {
+      const nameBytes = enc.encode(f.name);
+      const data = f.bytes;
+      const crc = crc32(data);
+      const size = data.length;
+      const local = new Uint8Array(30 + nameBytes.length);
+      const lv = new DataView(local.buffer);
+      lv.setUint32(0, 67324752, true);
+      lv.setUint16(4, 20, true);
+      lv.setUint16(6, 2048, true);
+      lv.setUint16(8, 0, true);
+      lv.setUint16(10, DOS_TIME, true);
+      lv.setUint16(12, DOS_DATE, true);
+      lv.setUint32(14, crc, true);
+      lv.setUint32(18, size, true);
+      lv.setUint32(22, size, true);
+      lv.setUint16(26, nameBytes.length, true);
+      lv.setUint16(28, 0, true);
+      local.set(nameBytes, 30);
+      parts.push(local, data);
+      const cen = new Uint8Array(46 + nameBytes.length);
+      const cv = new DataView(cen.buffer);
+      cv.setUint32(0, 33639248, true);
+      cv.setUint16(4, 20, true);
+      cv.setUint16(6, 20, true);
+      cv.setUint16(8, 2048, true);
+      cv.setUint16(10, 0, true);
+      cv.setUint16(12, DOS_TIME, true);
+      cv.setUint16(14, DOS_DATE, true);
+      cv.setUint32(16, crc, true);
+      cv.setUint32(20, size, true);
+      cv.setUint32(24, size, true);
+      cv.setUint16(28, nameBytes.length, true);
+      cv.setUint16(30, 0, true);
+      cv.setUint16(32, 0, true);
+      cv.setUint16(34, 0, true);
+      cv.setUint16(36, 0, true);
+      cv.setUint32(38, 0, true);
+      cv.setUint32(42, offset, true);
+      cen.set(nameBytes, 46);
+      central.push(cen);
+      offset += local.length + data.length;
+    }
+    const centralSize = central.reduce((n, c) => n + c.length, 0);
+    const centralOffset = offset;
+    const end = new Uint8Array(22);
+    const ev = new DataView(end.buffer);
+    ev.setUint32(0, 101010256, true);
+    ev.setUint16(4, 0, true);
+    ev.setUint16(6, 0, true);
+    ev.setUint16(8, files.length, true);
+    ev.setUint16(10, files.length, true);
+    ev.setUint32(12, centralSize, true);
+    ev.setUint32(16, centralOffset, true);
+    ev.setUint16(20, 0, true);
+    const all = parts.concat(central, [end]);
+    const total = all.reduce((n, c) => n + c.length, 0);
+    const out = new Uint8Array(total);
+    let p = 0;
+    for (const c of all) {
+      out.set(c, p);
+      p += c.length;
+    }
+    return out;
+  }
+  const DL_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>';
   const Z = 2147483600;
   const isMac = () => /Mac|iPhone|iPad|iPod/.test(navigator.platform);
   const store = {
@@ -97,6 +227,8 @@
   let images = [];
   let lightboxIndex = -1;
   let root, grid, scroller, lb, lbImg, lbCounter;
+  let busy = false;
+  const selected = /* @__PURE__ */ new Set();
   function collect() {
     const seen = /* @__PURE__ */ new Set();
     const out = [];
@@ -135,6 +267,94 @@
     });
     return out;
   }
+  function fetchBytes(url) {
+    return new Promise((resolve, reject) => {
+      if (typeof GM_xmlhttpRequest === "function") {
+        GM_xmlhttpRequest({
+          method: "GET",
+          url,
+          responseType: "arraybuffer",
+          onload: (res) => {
+            if (res.status >= 200 && res.status < 300 && res.response) {
+              resolve(new Uint8Array(res.response));
+            } else {
+              reject(new Error("HTTP " + res.status));
+            }
+          },
+          onerror: () => reject(new Error("network error")),
+          ontimeout: () => reject(new Error("timeout"))
+        });
+        return;
+      }
+      fetch(url).then((r) => r.ok ? r.arrayBuffer() : Promise.reject(new Error("HTTP " + r.status))).then((b) => resolve(new Uint8Array(b))).catch(reject);
+    });
+  }
+  function saveBlob(blob, name) {
+    const u = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = u;
+    a.download = name;
+    a.style.display = "none";
+    document.documentElement.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(u), 1e4);
+  }
+  function downloadOne(url, index) {
+    const name = filenameFromUrl(url, index);
+    if (typeof GM_download === "function") {
+      try {
+        GM_download({ url, name, onerror: () => saveViaFetch(url, name) });
+        return;
+      } catch (e) {
+      }
+    }
+    saveViaFetch(url, name);
+  }
+  async function saveViaFetch(url, name) {
+    try {
+      const bytes = await fetchBytes(url);
+      saveBlob(new Blob([bytes]), name);
+    } catch (e) {
+      window.open(url, "_blank", "noopener");
+    }
+  }
+  async function runPool(items, limit, worker, onProgress) {
+    const results = new Array(items.length);
+    let next = 0;
+    let done = 0;
+    async function lane() {
+      while (next < items.length) {
+        const i = next++;
+        results[i] = await worker(items[i], i);
+        done++;
+        if (onProgress) onProgress(done, items.length);
+      }
+    }
+    const lanes = Array.from({ length: Math.max(1, Math.min(limit, items.length)) }, lane);
+    await Promise.all(lanes);
+    return results;
+  }
+  async function downloadZip(entries, onProgress) {
+    const fetched = await runPool(
+      entries,
+      DOWNLOAD_CONCURRENCY,
+      async (entry) => {
+        try {
+          return { ...entry, bytes: await fetchBytes(entry.url) };
+        } catch (e) {
+          return null;
+        }
+      },
+      onProgress
+    );
+    const ok = fetched.filter(Boolean);
+    if (!ok.length) return { saved: 0, failed: entries.length };
+    const names = uniquifyNames(ok.map((r) => filenameFromUrl(r.url, r.index)));
+    const zip = buildZip(ok.map((r, k) => ({ name: names[k], bytes: r.bytes })));
+    saveBlob(new Blob([zip], { type: "application/zip" }), ZIP_FILENAME + ".zip");
+    return { saved: ok.length, failed: entries.length - ok.length };
+  }
   function css() {
     const colW = store.get("colWidth", DEFAULT_COL_WIDTH);
     return `
@@ -151,13 +371,30 @@
 .mig-bar button{background:#26262c;color:#e8e8ea;border:1px solid #34343c;border-radius:8px;
   padding:6px 12px;cursor:pointer;font-size:13px;}
 .mig-bar button:hover{background:#34343c;}
+.mig-bar button:disabled{opacity:.4;cursor:default;}
+.mig-bar .mig-sep{width:1px;align-self:stretch;background:#2c2c34;margin:0 2px;}
+.mig-bar .mig-selcount{color:#9a9aa2;min-width:74px;}
+.mig-bar .mig-dlbtn{display:inline-flex;align-items:center;gap:6px;}
+.mig-bar .mig-dlbtn svg{width:14px;height:14px;}
+.mig-bar .mig-status{color:#b8b8c0;font-size:12px;}
+.mig-bar label.mig-selall{cursor:pointer;}
 .mig-scroll{flex:1 1 auto;overflow-y:auto;overflow-x:hidden;padding:${GAP}px;}
 .mig-grid{column-width:${colW}px;column-gap:${GAP}px;column-fill:balance;}
-.mig-tile{break-inside:avoid;margin:0 0 ${GAP}px;border-radius:10px;overflow:hidden;
+.mig-tile{position:relative;break-inside:avoid;margin:0 0 ${GAP}px;border-radius:10px;overflow:hidden;
   background:#1a1a1f;cursor:zoom-in;display:block;line-height:0;
   border:1px solid #222228;transition:transform .12s ease,border-color .12s ease;}
 .mig-tile:hover{transform:translateY(-2px);border-color:#7c6cff;}
+.mig-tile.mig-sel{border-color:#7c6cff;box-shadow:0 0 0 2px #7c6cff inset;}
 .mig-tile img{width:100%;height:auto;display:block;}
+.mig-tile-ctl{position:absolute;top:8px;display:flex;align-items:center;justify-content:center;
+  opacity:0;transition:opacity .12s ease;z-index:2;line-height:1;}
+.mig-tile:hover .mig-tile-ctl,.mig-tile.mig-sel .mig-check{opacity:1;}
+.mig-check{left:8px;width:20px;height:20px;margin:0;cursor:pointer;accent-color:#7c6cff;
+  border-radius:4px;}
+.mig-dl{right:8px;width:30px;height:30px;border:none;border-radius:8px;cursor:pointer;
+  color:#fff;background:rgba(20,20,24,.78);box-shadow:0 2px 8px rgba(0,0,0,.4);padding:0;}
+.mig-dl:hover{background:#7c6cff;}
+.mig-dl svg{width:16px;height:16px;}
 .mig-lb{position:fixed;inset:0;z-index:${Z + 1};background:rgba(8,8,10,.94);
   display:none;align-items:center;justify-content:center;}
 .mig-lb.open{display:flex;}
@@ -174,6 +411,11 @@
   color:#fff;opacity:.75;width:44px;height:44px;display:flex;align-items:center;
   justify-content:center;z-index:4;}
 .mig-lb-close:hover{opacity:1;}
+.mig-lb-dl{position:absolute;top:16px;right:70px;width:40px;height:40px;z-index:4;cursor:pointer;
+  color:#fff;background:rgba(20,20,24,.7);border:none;border-radius:10px;opacity:.85;
+  display:flex;align-items:center;justify-content:center;}
+.mig-lb-dl:hover{opacity:1;background:#7c6cff;}
+.mig-lb-dl svg{width:20px;height:20px;}
 .mig-empty{padding:60px 0;text-align:center;color:#9a9aa2;column-span:all;}
 `;
   }
@@ -185,10 +427,18 @@
     root = document.createElement("div");
     root.className = "mig-root";
     const colW = store.get("colWidth", DEFAULT_COL_WIDTH);
+    const dlControls = `
+  <span class="mig-sep"></span>
+  <label class="mig-selall"><input type="checkbox" class="mig-selall-cb"> Select all</label>
+  <span class="mig-selcount">0 selected</span>
+  <button class="mig-dlbtn mig-dl-sel" disabled>${DL_ICON}<span>Download</span></button>
+  <button class="mig-dlbtn mig-dl-zip" disabled>${DL_ICON}<span>ZIP</span></button>
+  <span class="mig-status"></span>`;
+    const lbDl = `<button class="mig-lb-dl" title="Download this image">${DL_ICON}</button>`;
     root.innerHTML = `
 <div class="mig-bar">
   <span class="mig-title">Image Gallery</span>
-  <span class="mig-count"></span>
+  <span class="mig-count"></span>${dlControls}
   <span class="mig-spacer"></span>
   <label>Size
     <input type="range" class="mig-colrange" min="140" max="420" step="20" value="${colW}">
@@ -198,6 +448,7 @@
 <div class="mig-scroll"><div class="mig-grid"></div></div>
 <div class="mig-lb">
   <span class="mig-lb-close">&times;</span>
+  ${lbDl}
   <span class="mig-lb-counter"></span>
   <div class="mig-lb-nav mig-lb-prev">&#8249;</div>
   <img class="mig-lb-img" alt="">
@@ -231,6 +482,95 @@
       store.set("colWidth", v);
       grid.style.columnWidth = v + "px";
     });
+    {
+      root.querySelector(".mig-selall-cb").addEventListener("change", (e) => {
+        toggleSelectAll(e.target.checked);
+      });
+      root.querySelector(".mig-dl-sel").addEventListener("click", () => batchDownload(false));
+      root.querySelector(".mig-dl-zip").addEventListener("click", () => batchDownload(true));
+      root.querySelector(".mig-lb-dl").addEventListener("click", (e) => {
+        e.stopPropagation();
+        if (lightboxIndex >= 0) downloadOne(images[lightboxIndex].url, lightboxIndex);
+      });
+    }
+  }
+  function selectedEntries() {
+    const out = [];
+    images.forEach((im, i) => {
+      if (selected.has(im.url)) out.push({ url: im.url, index: i });
+    });
+    return out;
+  }
+  function selectedUrls() {
+    return selectedEntries().map((e) => e.url);
+  }
+  function setStatus(msg) {
+    const el = root && root.querySelector(".mig-status");
+    if (el) el.textContent = msg || "";
+  }
+  function updateSelUI() {
+    if (!root) return;
+    const n = selectedUrls().length;
+    root.querySelector(".mig-selcount").textContent = n + " selected";
+    const selBtn = root.querySelector(".mig-dl-sel");
+    const zipBtn = root.querySelector(".mig-dl-zip");
+    selBtn.disabled = busy || n === 0;
+    zipBtn.disabled = busy || n === 0;
+    selBtn.querySelector("span").textContent = n ? `Download (${n})` : "Download";
+    zipBtn.querySelector("span").textContent = n ? `ZIP (${n})` : "ZIP";
+    const all = root.querySelector(".mig-selall-cb");
+    all.checked = images.length > 0 && n === images.length;
+    all.indeterminate = n > 0 && n < images.length;
+  }
+  function setSelected(url, on, tile) {
+    if (on) selected.add(url);
+    else selected.delete(url);
+    if (tile) {
+      tile.classList.toggle("mig-sel", on);
+      const cb = tile.querySelector(".mig-check");
+      if (cb) cb.checked = on;
+    }
+    updateSelUI();
+  }
+  function toggleSelectAll(on) {
+    images.forEach((im) => on ? selected.add(im.url) : selected.delete(im.url));
+    grid.querySelectorAll(".mig-tile").forEach((tile) => {
+      tile.classList.toggle("mig-sel", on);
+      const cb = tile.querySelector(".mig-check");
+      if (cb) cb.checked = on;
+    });
+    updateSelUI();
+  }
+  async function batchDownload(asZip) {
+    if (busy) return;
+    const entries = selectedEntries();
+    if (!entries.length) return;
+    if (!asZip) {
+      entries.forEach(({ url, index }, k) => {
+        setTimeout(() => downloadOne(url, index), k * 200);
+      });
+      const word = entries.length > 1 ? "images" : "image";
+      setStatus(`Saving ${entries.length} ${word}…`);
+      setTimeout(() => setStatus(""), Math.max(4e3, entries.length * 200 + 1500));
+      return;
+    }
+    busy = true;
+    updateSelUI();
+    setStatus("Fetching 0/" + entries.length + "…");
+    try {
+      const { saved, failed } = await downloadZip(entries, (done, total) => {
+        setStatus("Fetching " + done + "/" + total + "…");
+      });
+      if (!saved) setStatus("Could not fetch any image");
+      else if (failed) setStatus(`Done — saved ${saved}, ${failed} failed`);
+      else setStatus(`Done — saved ${saved} to ${ZIP_FILENAME}.zip`);
+    } catch (e) {
+      setStatus("Download failed");
+    } finally {
+      busy = false;
+      updateSelUI();
+      setTimeout(() => setStatus(""), 4e3);
+    }
   }
   function render() {
     images = collect();
@@ -255,10 +595,36 @@
       const img = document.createElement("img");
       img.loading = "lazy";
       img.src = im.url;
-      img.addEventListener("error", () => tile.remove());
+      img.addEventListener("error", () => {
+        selected.delete(im.url);
+        tile.remove();
+        updateSelUI();
+      });
       tile.appendChild(img);
+      {
+        if (selected.has(im.url)) tile.classList.add("mig-sel");
+        const cb = document.createElement("input");
+        cb.type = "checkbox";
+        cb.className = "mig-tile-ctl mig-check";
+        cb.checked = selected.has(im.url);
+        cb.title = "Select";
+        cb.addEventListener("click", (e) => e.stopPropagation());
+        cb.addEventListener("change", (e) => setSelected(im.url, e.target.checked, tile));
+        tile.appendChild(cb);
+        const dl = document.createElement("button");
+        dl.className = "mig-tile-ctl mig-dl";
+        dl.title = "Download";
+        dl.innerHTML = DL_ICON;
+        dl.addEventListener("click", (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          downloadOne(im.url, i);
+        });
+        tile.appendChild(dl);
+      }
       grid.appendChild(tile);
     });
+    updateSelUI();
   }
   function openLightbox(i) {
     lightboxIndex = i;

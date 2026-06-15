@@ -8,7 +8,7 @@ userscripts. Each script is self-contained under `scripts/<name>/` with its own
 
 | Script | What it does | Install |
 | --- | --- | --- |
-| [Masonry Image Gallery](scripts/masonry-image-gallery) | View every image on any page as a Pinterest-style masonry wall, with lightbox + keyboard nav (`Ctrl+Alt+G`). | [Install](https://raw.githubusercontent.com/kouxing2000/tampermonkey-scripts/main/scripts/masonry-image-gallery/dist/masonry-image-gallery.user.js) |
+| [Masonry Image Gallery](scripts/masonry-image-gallery) | View every image on any page as a Pinterest-style masonry wall, with lightbox + keyboard nav (`Ctrl+Alt+G`), plus single/batch/zip image downloads. | [Install](https://raw.githubusercontent.com/kouxing2000/tampermonkey-scripts/main/scripts/masonry-image-gallery/dist/masonry-image-gallery.user.js) |
 
 Clicking **Install** with Tampermonkey enabled opens the install prompt directly;
 Tampermonkey then auto-updates the script when a new version is pushed.

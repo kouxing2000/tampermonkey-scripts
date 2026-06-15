@@ -94,3 +94,90 @@ test('top-bar close exits the gallery', async ({ page }) => {
   await page.locator('.mig-close-btn').click();
   await expect(page.locator('.mig-root')).toBeHidden();
 });
+
+test('each tile exposes a select checkbox and a download button', async ({ page }) => {
+  await page.locator('.mig-launch').click();
+  const tile = page.locator('.mig-tile').first();
+  await expect(tile.locator('.mig-check')).toHaveCount(1);
+  await expect(tile.locator('.mig-dl')).toHaveCount(1);
+});
+
+test('selecting a tile enables the batch buttons and updates the count', async ({ page }) => {
+  await page.locator('.mig-launch').click();
+  await expect(page.locator('.mig-dl-sel')).toBeDisabled();
+  await page.locator('.mig-tile').first().locator('.mig-check').check();
+  await expect(page.locator('.mig-selcount')).toHaveText('1 selected');
+  await expect(page.locator('.mig-dl-sel')).toBeEnabled();
+  await expect(page.locator('.mig-dl-zip')).toContainText('ZIP (1)');
+});
+
+test('Select all checks every tile', async ({ page }) => {
+  await page.locator('.mig-launch').click();
+  await page.locator('.mig-tile').first().waitFor();
+  await page.locator('.mig-selall-cb').check();
+  // Robust against the fixture's broken-image tile self-removing: assert no
+  // tile is left unselected rather than pinning a (racy) exact count.
+  await expect(page.locator('.mig-tile:not(.mig-sel)')).toHaveCount(0);
+  await expect(page.locator('.mig-selcount')).toContainText('selected');
+});
+
+test('per-tile download button invokes GM_download with a derived filename', async ({ page }) => {
+  await page.evaluate(() => {
+    window.GM_download = (o) => {
+      window.__lastDownload = { url: o.url, name: o.name };
+    };
+  });
+  await page.locator('.mig-launch').click();
+  await page.locator('.mig-tile').first().locator('.mig-dl').click();
+  const dl = await page.evaluate(() => window.__lastDownload);
+  expect(dl).toBeTruthy();
+  expect(dl.name).toMatch(/\.(png|jpe?g|webp|gif)$/i);
+});
+
+test('ZIP download bundles selected images into a .zip', async ({ page }) => {
+  // Stub the cross-origin fetch so zipping needs no network.
+  await page.evaluate(() => {
+    window.GM_xmlhttpRequest = (o) => {
+      o.onload({ status: 200, response: new Uint8Array([1, 2, 3, 4]).buffer });
+    };
+  });
+  await page.locator('.mig-launch').click();
+  await page.locator('.mig-selall-cb').check();
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    page.locator('.mig-dl-zip').click(),
+  ]);
+  expect(download.suggestedFilename()).toBe('images.zip');
+  await expect(page.locator('.mig-status')).toContainText('saved');
+});
+
+test('batch "Download" saves every selected image via GM_download', async ({ page }) => {
+  // The individual batch path must route through GM_download (staggered) rather
+  // than firing N synchronous blob-anchor clicks, which browsers throttle.
+  await page.evaluate(() => {
+    window.__downloads = [];
+    window.GM_download = (o) => window.__downloads.push(o.name);
+  });
+  await page.locator('.mig-launch').click();
+  await page.locator('.mig-selall-cb').check();
+  await page.locator('.mig-dl-sel').click();
+  // 6 generated images + 1 background = 7; assert a stable lower bound (the
+  // fixture's broken-image tile may self-remove, so don't pin an exact count).
+  await expect
+    .poll(() => page.evaluate(() => (window.__downloads || []).length))
+    .toBeGreaterThanOrEqual(6);
+});
+
+test('lightbox shows a working download button', async ({ page }) => {
+  await page.evaluate(() => {
+    window.GM_download = (o) => {
+      window.__lbDownload = o.name;
+    };
+  });
+  await page.locator('.mig-launch').click();
+  await page.locator('.mig-tile').first().click();
+  await expect(page.locator('.mig-lb.open')).toBeVisible();
+  await page.locator('.mig-lb-dl').click();
+  const name = await page.evaluate(() => window.__lbDownload);
+  expect(name).toMatch(/\.(png|jpe?g|webp|gif)$/i);
+});

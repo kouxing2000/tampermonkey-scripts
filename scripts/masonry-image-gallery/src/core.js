@@ -100,3 +100,54 @@ export function matchesShortcut(e, shortcut) {
     e.code === shortcut.code
   );
 }
+
+/**
+ * Derive a safe, filesystem-friendly download filename from an image URL.
+ * Strips query/hash, takes the last path segment, sanitises it, and ensures an
+ * image-ish extension. data: URIs become image-NNN.<subtype>.
+ * @param {string} url
+ * @param {number} [index] zero-based position, used for stable fallback names
+ * @returns {string}
+ */
+export function filenameFromUrl(url, index = 0) {
+  const ordinal = String(index + 1).padStart(3, '0');
+  let name = '';
+  try {
+    const u = new URL(url);
+    if (u.protocol === 'data:') {
+      const m = /^data:image\/([a-z0-9.+-]+)/i.exec(url);
+      const ext = m ? m[1].toLowerCase().replace('jpeg', 'jpg').replace(/[^a-z0-9]/g, '') : 'png';
+      return `image-${ordinal}.${ext || 'png'}`;
+    }
+    name = decodeURIComponent(u.pathname.split('/').pop() || '');
+  } catch (e) {
+    name = (url || '').split(/[?#]/)[0].split('/').pop() || '';
+  }
+  name = name.replace(/[^\w.\-]+/g, '_').replace(/^[_.]+|_+$/g, '');
+  // Require a short, sane extension; otherwise default to .jpg.
+  if (!/\.[a-z0-9]{2,5}$/i.test(name)) {
+    const stem = name.replace(/\.+$/, '') || `image-${ordinal}`;
+    name = `${stem}.jpg`;
+  }
+  return name;
+}
+
+/**
+ * Make every filename in a list unique by appending -1, -2, … before the
+ * extension on collisions. Case-insensitive (zip/FS may fold case).
+ * @param {string[]} names
+ * @returns {string[]}
+ */
+export function uniquifyNames(names) {
+  const seen = new Map();
+  return names.map((raw) => {
+    const key = raw.toLowerCase();
+    const n = seen.get(key) || 0;
+    seen.set(key, n + 1);
+    if (n === 0) return raw;
+    const dot = raw.lastIndexOf('.');
+    const stem = dot > 0 ? raw.slice(0, dot) : raw;
+    const ext = dot > 0 ? raw.slice(dot) : '';
+    return `${stem}-${n}${ext}`;
+  });
+}

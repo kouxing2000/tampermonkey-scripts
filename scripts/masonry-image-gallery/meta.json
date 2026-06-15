@@ -1,11 +1,18 @@
 {
   "name": "Masonry Image Gallery",
   "slug": "masonry-image-gallery",
-  "version": "1.1.0",
-  "description": "View all images on any page as a smooth Pinterest-style masonry wall, with lightbox + keyboard nav. Toggle with Ctrl+Alt+G.",
+  "version": "1.2.0",
+  "description": "View all images on any page as a smooth Pinterest-style masonry wall, with lightbox + keyboard nav. Download single images, or select many and save them individually or as a zip. Toggle with Ctrl+Alt+G.",
   "author": "kouxing2000",
   "match": ["*://*/*"],
-  "grant": ["GM_registerMenuCommand", "GM_getValue", "GM_setValue"],
+  "grant": [
+    "GM_registerMenuCommand",
+    "GM_getValue",
+    "GM_setValue",
+    "GM_download",
+    "GM_xmlhttpRequest"
+  ],
+  "connect": ["*"],
   "runAt": "document-idle",
   "noframes": true
 }

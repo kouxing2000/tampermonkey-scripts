@@ -16,3 +16,8 @@ export const MIN_SIZE = 80;             // ignore images smaller than this (px) 
 export const DEFAULT_COL_WIDTH = 240;   // masonry column width (px)
 export const GAP = 12;                  // gap between tiles (px)
 export const SHOW_LAUNCH_BUTTON = true; // floating corner button (set false to hide)
+
+// ---- downloads ----
+export const ENABLE_DOWNLOAD = true;    // per-tile download button + batch/zip toolbar
+export const DOWNLOAD_CONCURRENCY = 5;  // how many images to fetch at once when zipping
+export const ZIP_FILENAME = 'images';   // base name for the generated .zip

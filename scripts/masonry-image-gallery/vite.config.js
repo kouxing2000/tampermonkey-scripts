@@ -30,6 +30,7 @@ export default defineConfig({
         match: meta.match,
         ...(meta.include ? { include: meta.include } : {}),
         ...(meta.require ? { require: meta.require } : {}),
+        ...(meta.connect ? { connect: meta.connect } : {}),
         grant: meta.grant,
         'run-at': meta.runAt,
         noframes: meta.noframes,

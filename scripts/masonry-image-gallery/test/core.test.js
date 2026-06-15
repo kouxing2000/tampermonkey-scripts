@@ -6,6 +6,8 @@ import {
   isSkippableDataUri,
   shortcutLabel,
   matchesShortcut,
+  filenameFromUrl,
+  uniquifyNames,
 } from '../src/core.js';
 
 describe('bestFromSrcset', () => {
@@ -137,5 +139,46 @@ describe('matchesShortcut', () => {
   it('rejects when a required modifier is missing', () => {
     const e = { ctrlKey: false, altKey: true, shiftKey: false, metaKey: false, code: 'KeyG' };
     expect(matchesShortcut(e, sc)).toBe(false);
+  });
+});
+
+describe('filenameFromUrl', () => {
+  it('takes the last path segment', () => {
+    expect(filenameFromUrl('https://x.com/a/b/photo.jpg')).toBe('photo.jpg');
+  });
+
+  it('strips query and hash', () => {
+    expect(filenameFromUrl('https://x.com/pic.png?w=800&v=2#frag')).toBe('pic.png');
+  });
+
+  it('decodes percent-encoding and sanitises odd characters', () => {
+    expect(filenameFromUrl('https://x.com/my%20photo.jpg')).toBe('my_photo.jpg');
+  });
+
+  it('appends .jpg when no sane extension is present', () => {
+    expect(filenameFromUrl('https://x.com/download/12345')).toBe('12345.jpg');
+  });
+
+  it('uses an ordinal fallback for an empty path', () => {
+    expect(filenameFromUrl('https://x.com/', 4)).toBe('image-005.jpg');
+  });
+
+  it('names data URIs from their subtype and ordinal', () => {
+    expect(filenameFromUrl('data:image/png;base64,AAAA', 0)).toBe('image-001.png');
+    expect(filenameFromUrl('data:image/jpeg;base64,AAAA', 2)).toBe('image-003.jpg');
+  });
+});
+
+describe('uniquifyNames', () => {
+  it('leaves distinct names untouched', () => {
+    expect(uniquifyNames(['a.jpg', 'b.jpg'])).toEqual(['a.jpg', 'b.jpg']);
+  });
+
+  it('suffixes collisions before the extension', () => {
+    expect(uniquifyNames(['a.jpg', 'a.jpg', 'a.jpg'])).toEqual(['a.jpg', 'a-1.jpg', 'a-2.jpg']);
+  });
+
+  it('treats collisions case-insensitively', () => {
+    expect(uniquifyNames(['Photo.PNG', 'photo.png'])).toEqual(['Photo.PNG', 'photo-1.png']);
   });
 });
