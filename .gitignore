@@ -1,0 +1,8 @@
+node_modules/
+test-results/
+playwright-report/
+.DS_Store
+*.log
+
+# dist/ is intentionally committed — Tampermonkey auto-update reads the raw
+# built .user.js from scripts/<name>/dist/ on the default branch.

@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Masonry Gallery test fixture</title>
+    <style>
+      body { margin: 0; font-family: sans-serif; }
+      .bg {
+        width: 200px;
+        height: 150px;
+        background-size: cover;
+        display: inline-block;
+      }
+      .tiny { width: 10px; height: 10px; } /* should be filtered out by MIN_SIZE */
+    </style>
+  </head>
+  <body>
+    <h1>Fixture</h1>
+    <div id="host"></div>
+    <!-- A background-image element (should be collected) -->
+    <div class="bg" id="bgEl"></div>
+    <!-- A deliberately broken image (tile should auto-remove) -->
+    <img id="broken" src="https://example.invalid/does-not-exist.png" width="200" height="150" />
+
+    <script>
+      // Generate real PNG data URIs at runtime so the collector sees loadable
+      // images with a known natural size (>= MIN_SIZE). data:image/png is allowed.
+      function makePng(color, size) {
+        const c = document.createElement('canvas');
+        c.width = size;
+        c.height = size;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = color;
+        ctx.fillRect(0, 0, size, size);
+        return c.toDataURL('image/png');
+      }
+
+      const host = document.getElementById('host');
+      const colors = ['#e74c3c', '#3498db', '#2ecc71', '#f1c40f', '#9b59b6', '#1abc9c'];
+      // 6 collectable images, each 120x120
+      colors.forEach((col, i) => {
+        const img = document.createElement('img');
+        img.id = 'gen' + i;
+        img.src = makePng(col, 120);
+        host.appendChild(img);
+      });
+
+      // 1 tiny image that must be filtered out (10x10)
+      const tiny = document.createElement('img');
+      tiny.className = 'tiny';
+      tiny.src = makePng('#000', 10);
+      host.appendChild(tiny);
+
+      // Apply a background image to the bg element
+      document.getElementById('bgEl').style.backgroundImage =
+        'url("' + makePng('#34495e', 120) + '")';
+
+      // Signal readiness once the generated images report a natural size.
+      window.__fixtureReady = false;
+      function checkReady() {
+        const imgs = [...document.querySelectorAll('#host img:not(.tiny)')];
+        if (imgs.length && imgs.every((im) => im.naturalWidth > 0)) {
+          window.__fixtureReady = true;
+        } else {
+          requestAnimationFrame(checkReady);
+        }
+      }
+      checkReady();
+    </script>
+  </body>
+</html>

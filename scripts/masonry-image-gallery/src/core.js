@@ -1,0 +1,102 @@
+// Pure, DOM-free logic. Everything here is unit-tested in test/core.test.js.
+
+/**
+ * Pick the highest-resolution candidate from a srcset string.
+ * Scores `w` descriptors by pixel width and `x` descriptors by density.
+ * @param {string} srcset
+ * @returns {string|null}
+ */
+export function bestFromSrcset(srcset) {
+  if (!srcset) return null;
+  let best = null;
+  let bestScore = -1;
+  for (const part of srcset.split(',')) {
+    const tokens = part.trim().split(/\s+/);
+    const url = tokens[0];
+    if (!url) continue;
+    let score = 1;
+    const d = tokens[1];
+    if (d) {
+      if (d.endsWith('w')) score = parseInt(d, 10) || 1;
+      else if (d.endsWith('x')) score = (parseFloat(d) || 1) * 1000;
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      best = url;
+    }
+  }
+  return best;
+}
+
+/**
+ * Extract url(...) targets from a CSS background-image value.
+ * Ignores gradients and empty values.
+ * @param {string} bg
+ * @returns {string[]}
+ */
+export function parseBackgroundImageUrls(bg) {
+  if (!bg || bg === 'none') return [];
+  const out = [];
+  const re = /url\((['"]?)(.*?)\1\)/g;
+  let m;
+  while ((m = re.exec(bg)) !== null) {
+    if (m[2]) out.push(m[2]);
+  }
+  return out;
+}
+
+/**
+ * Resolve a possibly-relative URL against a base. Returns null on failure.
+ * @param {string} url
+ * @param {string} base
+ * @returns {string|null}
+ */
+export function resolveUrl(url, base) {
+  try {
+    return new URL(url, base).href;
+  } catch (e) {
+    return null;
+  }
+}
+
+/**
+ * Inline data URIs we never want to collect (animated/vector placeholders).
+ * @param {string} url
+ * @returns {boolean}
+ */
+export function isSkippableDataUri(url) {
+  return /^data:image\/(gif|svg)/i.test(url || '');
+}
+
+/**
+ * Build a human-readable label for a shortcut definition.
+ * @param {{ctrl?:boolean,alt?:boolean,shift?:boolean,meta?:boolean,code:string}} shortcut
+ * @param {boolean} isMac
+ * @returns {string}
+ */
+export function shortcutLabel(shortcut, isMac) {
+  const parts = [];
+  if (shortcut.ctrl) parts.push(isMac ? 'Control' : 'Ctrl');
+  if (shortcut.alt) parts.push(isMac ? 'Option' : 'Alt');
+  if (shortcut.shift) parts.push('Shift');
+  if (shortcut.meta) parts.push(isMac ? 'Command' : 'Win');
+  parts.push((shortcut.code || '').replace(/^Key|^Digit/, ''));
+  return parts.join('+');
+}
+
+/**
+ * Strict modifier match: every modifier must equal the config, and the
+ * physical key (e.code) must match. Strictness prevents accidental triggers.
+ * @param {KeyboardEvent|{ctrlKey:boolean,altKey:boolean,shiftKey:boolean,metaKey:boolean,code:string}} e
+ * @param {{ctrl?:boolean,alt?:boolean,shift?:boolean,meta?:boolean,code:string}} shortcut
+ * @returns {boolean}
+ */
+export function matchesShortcut(e, shortcut) {
+  return (
+    e.ctrlKey === !!shortcut.ctrl &&
+    e.altKey === !!shortcut.alt &&
+    e.shiftKey === !!shortcut.shift &&
+    e.metaKey === !!shortcut.meta &&
+    e.code === shortcut.code
+  );
+}
