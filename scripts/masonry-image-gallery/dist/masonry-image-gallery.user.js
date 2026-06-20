@@ -1,9 +1,9 @@
 // ==UserScript==
 // @name         Masonry Image Gallery
 // @namespace    https://github.com/kouxing2000/tampermonkey-scripts
-// @version      1.2.0
+// @version      1.3.0
 // @author       kouxing2000
-// @description  View all images on any page as a smooth Pinterest-style masonry wall, with lightbox + keyboard nav. Download single images, or select many and save them individually or as a zip. Toggle with Ctrl+Alt+G.
+// @description  View all images on any page as a smooth Pinterest-style masonry wall, with lightbox + keyboard nav. Download single images, or select many and save them individually or as a zip. Toggle with Ctrl+Alt+G (rebindable in-app).
 // @license      MIT
 // @downloadURL  https://raw.githubusercontent.com/kouxing2000/tampermonkey-scripts/main/scripts/masonry-image-gallery/dist/masonry-image-gallery.user.js
 // @updateURL    https://raw.githubusercontent.com/kouxing2000/tampermonkey-scripts/main/scripts/masonry-image-gallery/dist/masonry-image-gallery.user.js
@@ -21,7 +21,7 @@
 (function () {
   'use strict';
 
-  const SHORTCUT = { code: "KeyG" };
+  const SHORTCUT = { ctrl: true, alt: true, shift: false, meta: false, code: "KeyG" };
   const MIN_SIZE = 80;
   const DEFAULT_COL_WIDTH = 240;
   const GAP = 12;
@@ -70,13 +70,46 @@
   }
   function shortcutLabel(shortcut, isMac2) {
     const parts = [];
-    parts.push(isMac2 ? "Control" : "Ctrl");
-    parts.push(isMac2 ? "Option" : "Alt");
+    if (shortcut.ctrl) parts.push(isMac2 ? "Control" : "Ctrl");
+    if (shortcut.alt) parts.push(isMac2 ? "Option" : "Alt");
+    if (shortcut.shift) parts.push("Shift");
+    if (shortcut.meta) parts.push(isMac2 ? "Command" : "Win");
     parts.push((shortcut.code || "").replace(/^Key|^Digit/, ""));
     return parts.join("+");
   }
   function matchesShortcut(e, shortcut) {
-    return e.ctrlKey === true && e.altKey === true && e.shiftKey === false && e.metaKey === false && e.code === shortcut.code;
+    return e.ctrlKey === !!shortcut.ctrl && e.altKey === !!shortcut.alt && e.shiftKey === !!shortcut.shift && e.metaKey === !!shortcut.meta && e.code === shortcut.code;
+  }
+  const MODIFIER_CODES = /* @__PURE__ */ new Set([
+    "ShiftLeft",
+    "ShiftRight",
+    "ControlLeft",
+    "ControlRight",
+    "AltLeft",
+    "AltRight",
+    "MetaLeft",
+    "MetaRight",
+    "OSLeft",
+    "OSRight"
+  ]);
+  function isModifierKey(code) {
+    return MODIFIER_CODES.has(code);
+  }
+  function shortcutFromEvent(e) {
+    return {
+      ctrl: !!e.ctrlKey,
+      alt: !!e.altKey,
+      shift: !!e.shiftKey,
+      meta: !!e.metaKey,
+      code: e.code
+    };
+  }
+  function isValidShortcut(s) {
+    if (!s || typeof s.code !== "string" || !s.code) return false;
+    if (isModifierKey(s.code)) return false;
+    const hasModifier = !!(s.ctrl || s.alt || s.meta);
+    const isFunctionKey = /^F([1-9]|1[0-9]|2[0-4])$/.test(s.code);
+    return hasModifier || isFunctionKey;
   }
   function filenameFromUrl(url, index = 0) {
     const ordinal = String(index + 1).padStart(3, "0");
@@ -227,8 +260,14 @@
   let images = [];
   let lightboxIndex = -1;
   let root, grid, scroller, lb, lbImg, lbCounter;
+  let launchBtn = null;
+  let capturing = false;
   let busy = false;
   const selected = /* @__PURE__ */ new Set();
+  function currentShortcut() {
+    const saved = store.get("shortcut", null);
+    return saved && isValidShortcut(saved) ? saved : SHORTCUT;
+  }
   function collect() {
     const seen = /* @__PURE__ */ new Set();
     const out = [];
@@ -416,10 +455,29 @@
   display:flex;align-items:center;justify-content:center;}
 .mig-lb-dl:hover{opacity:1;background:#7c6cff;}
 .mig-lb-dl svg{width:20px;height:20px;}
+.mig-bar .mig-kbd-btn .mig-kbd-label{color:#cfc8ff;font-weight:600;}
 .mig-empty{padding:60px 0;text-align:center;color:#9a9aa2;column-span:all;}
+${captureCss()}`;
+  }
+  function captureCss() {
+    return `
+.mig-capture{position:fixed;inset:0;z-index:${Z + 5};background:rgba(8,8,10,.6);
+  display:flex;align-items:center;justify-content:center;
+  font:14px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;}
+.mig-capture-box{background:#16161a;color:#e8e8ea;border:1px solid #34343c;border-radius:14px;
+  padding:24px 28px;text-align:center;box-shadow:0 12px 60px rgba(0,0,0,.6);min-width:300px;}
+.mig-capture-title{font-weight:600;font-size:16px;margin-bottom:8px;}
+.mig-capture-hint{color:#9a9aa2;font-size:13px;margin-bottom:16px;}
+.mig-capture-preview{font-size:15px;color:#cfc8ff;background:#26262c;border-radius:8px;
+  padding:10px 14px;min-height:20px;}
+.mig-capture-reset{margin-top:14px;background:none;border:none;color:#9a9aa2;font-size:12px;
+  cursor:pointer;text-decoration:underline;padding:4px;}
+.mig-capture-reset:hover{color:#cfc8ff;}
 `;
   }
   function build() {
+    const orphan = document.getElementById("mig-capture-style");
+    if (orphan) orphan.remove();
     const style = document.createElement("style");
     style.id = "mig-style";
     style.textContent = css();
@@ -443,6 +501,7 @@
   <label>Size
     <input type="range" class="mig-colrange" min="140" max="420" step="20" value="${colW}">
   </label>
+  <button class="mig-kbd-btn">Shortcut: <span class="mig-kbd-label"></span></button>
   <button class="mig-close-btn">Close (Esc)</button>
 </div>
 <div class="mig-scroll"><div class="mig-grid"></div></div>
@@ -461,6 +520,8 @@
     lbImg = root.querySelector(".mig-lb-img");
     lbCounter = root.querySelector(".mig-lb-counter");
     root.querySelector(".mig-close-btn").addEventListener("click", close);
+    root.querySelector(".mig-kbd-btn").addEventListener("click", beginCaptureShortcut);
+    refreshShortcutLabel();
     root.querySelector(".mig-lb-close").addEventListener("click", (e) => {
       e.stopPropagation();
       closeLightbox();
@@ -659,7 +720,8 @@
     open ? close() : openGallery();
   }
   function onKeyDown(e) {
-    if (matchesShortcut(e, SHORTCUT)) {
+    if (capturing) return;
+    if (matchesShortcut(e, currentShortcut())) {
       e.preventDefault();
       toggle();
       return;
@@ -695,16 +757,98 @@
     (document.head || document.documentElement).appendChild(s);
     const btn = document.createElement("button");
     btn.className = "mig-launch";
-    btn.title = "Open Image Gallery (" + shortcutLabel(SHORTCUT, isMac()) + ")";
     btn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>';
     btn.addEventListener("click", toggle);
+    launchBtn = btn;
+    refreshShortcutLabel();
     document.documentElement.appendChild(btn);
+  }
+  function refreshShortcutLabel() {
+    const label = shortcutLabel(currentShortcut(), isMac());
+    if (launchBtn) launchBtn.title = "Open Image Gallery (" + label + ")";
+    const kbd = root && root.querySelector(".mig-kbd-btn");
+    if (kbd) {
+      kbd.title = "Click to change the shortcut (currently " + label + ")";
+      const kbdLabel = kbd.querySelector(".mig-kbd-label");
+      if (kbdLabel) kbdLabel.textContent = label;
+    }
+  }
+  function modifierHint() {
+    return isMac() ? "Control / Option / ⌘" : "Ctrl / Alt";
+  }
+  function resetShortcut() {
+    store.set("shortcut", null);
+    refreshShortcutLabel();
+  }
+  function beginCaptureShortcut() {
+    if (document.querySelector(".mig-capture")) return;
+    ensureStyle();
+    const defaultLabel = shortcutLabel(SHORTCUT, isMac());
+    const overlay = document.createElement("div");
+    overlay.className = "mig-capture";
+    overlay.innerHTML = `
+<div class="mig-capture-box">
+  <div class="mig-capture-title">Press the new gallery shortcut</div>
+  <div class="mig-capture-hint">Hold ${modifierHint()} and a key. Esc to cancel.</div>
+  <div class="mig-capture-preview">…</div>
+  <button class="mig-capture-reset" type="button">Reset to default (${defaultLabel})</button>
+</div>`;
+    const preview = overlay.querySelector(".mig-capture-preview");
+    function cleanup() {
+      capturing = false;
+      document.removeEventListener("keydown", onCap, true);
+      overlay.remove();
+    }
+    function confirmAndClose(message) {
+      preview.textContent = message;
+      document.removeEventListener("keydown", onCap, true);
+      setTimeout(cleanup, 900);
+    }
+    function onCap(e) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.code === "Escape" && !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey) {
+        cleanup();
+        return;
+      }
+      if (isModifierKey(e.code)) {
+        preview.textContent = shortcutLabel(shortcutFromEvent(e), isMac()) + "…";
+        return;
+      }
+      const sc = shortcutFromEvent(e);
+      if (!isValidShortcut(sc)) {
+        preview.textContent = "Add " + modifierHint() + " — a bare key would clash with normal page use";
+        return;
+      }
+      store.set("shortcut", sc);
+      refreshShortcutLabel();
+      confirmAndClose("Saved: " + shortcutLabel(sc, isMac()));
+    }
+    overlay.querySelector(".mig-capture-reset").addEventListener("click", () => {
+      resetShortcut();
+      confirmAndClose("Reset to default: " + defaultLabel);
+    });
+    overlay.addEventListener("click", (e) => {
+      if (e.target === overlay) cleanup();
+    });
+    capturing = true;
+    document.addEventListener("keydown", onCap, true);
+    document.documentElement.appendChild(overlay);
+  }
+  function ensureStyle() {
+    if (document.getElementById("mig-style") || document.getElementById("mig-capture-style")) return;
+    const s = document.createElement("style");
+    s.id = "mig-capture-style";
+    s.textContent = captureCss();
+    (document.head || document.documentElement).appendChild(s);
   }
   function init() {
     document.addEventListener("keydown", onKeyDown, true);
     createLauncher();
     if (typeof GM_registerMenuCommand === "function") {
-      GM_registerMenuCommand("Open Image Gallery (" + shortcutLabel(SHORTCUT, isMac()) + ")", toggle);
+      GM_registerMenuCommand("Open Image Gallery (" + shortcutLabel(currentShortcut(), isMac()) + ")", toggle);
+      GM_registerMenuCommand("Set gallery shortcut…", beginCaptureShortcut);
+      GM_registerMenuCommand("Reset gallery shortcut to default", resetShortcut);
     }
   }
   init();

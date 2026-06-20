@@ -18,6 +18,9 @@ import {
   isSkippableDataUri,
   shortcutLabel,
   matchesShortcut,
+  isModifierKey,
+  shortcutFromEvent,
+  isValidShortcut,
   filenameFromUrl,
   uniquifyNames,
 } from './core.js';
@@ -54,8 +57,17 @@ let open = false;
 let images = []; // [{url, w, h}]
 let lightboxIndex = -1;
 let root, grid, scroller, lb, lbImg, lbCounter;
+let launchBtn = null; // floating launcher, kept for live tooltip updates
+let capturing = false; // the "press a new shortcut" overlay is listening
 let busy = false; // a batch download is in flight
 const selected = new Set(); // selected image URLs (survives re-render)
+
+// The active open/close shortcut: a user-set override (persisted) if valid,
+// otherwise the SHORTCUT default from config.js.
+function currentShortcut() {
+  const saved = store.get('shortcut', null);
+  return saved && isValidShortcut(saved) ? saved : SHORTCUT;
+}
 
 // ---------- image collection ----------
 // Exported for unit testing (test/collect.test.js); also used internally.
@@ -287,11 +299,35 @@ function css() {
   display:flex;align-items:center;justify-content:center;}
 .mig-lb-dl:hover{opacity:1;background:#7c6cff;}
 .mig-lb-dl svg{width:20px;height:20px;}
+.mig-bar .mig-kbd-btn .mig-kbd-label{color:#cfc8ff;font-weight:600;}
 .mig-empty{padding:60px 0;text-align:center;color:#9a9aa2;column-span:all;}
+${captureCss()}`;
+}
+
+// Overlay styles, separable so the capture flow can inject them on their own
+// when triggered before the gallery (and its main stylesheet) has been built.
+function captureCss() {
+  return `
+.mig-capture{position:fixed;inset:0;z-index:${Z + 5};background:rgba(8,8,10,.6);
+  display:flex;align-items:center;justify-content:center;
+  font:14px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;}
+.mig-capture-box{background:#16161a;color:#e8e8ea;border:1px solid #34343c;border-radius:14px;
+  padding:24px 28px;text-align:center;box-shadow:0 12px 60px rgba(0,0,0,.6);min-width:300px;}
+.mig-capture-title{font-weight:600;font-size:16px;margin-bottom:8px;}
+.mig-capture-hint{color:#9a9aa2;font-size:13px;margin-bottom:16px;}
+.mig-capture-preview{font-size:15px;color:#cfc8ff;background:#26262c;border-radius:8px;
+  padding:10px 14px;min-height:20px;}
+.mig-capture-reset{margin-top:14px;background:none;border:none;color:#9a9aa2;font-size:12px;
+  cursor:pointer;text-decoration:underline;padding:4px;}
+.mig-capture-reset:hover{color:#cfc8ff;}
 `;
 }
 
 function build() {
+  // css() already bundles the capture-overlay rules, so drop any standalone
+  // capture stylesheet the menu path may have injected before the first open.
+  const orphan = document.getElementById('mig-capture-style');
+  if (orphan) orphan.remove();
   const style = document.createElement('style');
   style.id = 'mig-style';
   style.textContent = css();
@@ -321,6 +357,7 @@ function build() {
   <label>Size
     <input type="range" class="mig-colrange" min="140" max="420" step="20" value="${colW}">
   </label>
+  <button class="mig-kbd-btn">Shortcut: <span class="mig-kbd-label"></span></button>
   <button class="mig-close-btn">Close (Esc)</button>
 </div>
 <div class="mig-scroll"><div class="mig-grid"></div></div>
@@ -341,6 +378,8 @@ function build() {
   lbCounter = root.querySelector('.mig-lb-counter');
 
   root.querySelector('.mig-close-btn').addEventListener('click', close);
+  root.querySelector('.mig-kbd-btn').addEventListener('click', beginCaptureShortcut);
+  refreshShortcutLabel();
   root.querySelector('.mig-lb-close').addEventListener('click', (e) => {
     e.stopPropagation();
     closeLightbox();
@@ -569,7 +608,8 @@ function toggle() {
 
 // ---------- keyboard ----------
 function onKeyDown(e) {
-  if (matchesShortcut(e, SHORTCUT)) {
+  if (capturing) return; // the rebind overlay owns the keyboard while open
+  if (matchesShortcut(e, currentShortcut())) {
     e.preventDefault();
     toggle();
     return;
@@ -607,11 +647,114 @@ function createLauncher() {
   (document.head || document.documentElement).appendChild(s);
   const btn = document.createElement('button');
   btn.className = 'mig-launch';
-  btn.title = 'Open Image Gallery (' + shortcutLabel(SHORTCUT, isMac()) + ')';
   btn.innerHTML =
     '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>';
   btn.addEventListener('click', toggle);
+  launchBtn = btn;
+  refreshShortcutLabel();
   document.documentElement.appendChild(btn);
+}
+
+// Reflect the active shortcut wherever its label is shown live (the launcher
+// tooltip, the gallery's shortcut button). The Tampermonkey menu label is set
+// once at register time and refreshes on the next page load.
+function refreshShortcutLabel() {
+  const label = shortcutLabel(currentShortcut(), isMac());
+  if (launchBtn) launchBtn.title = 'Open Image Gallery (' + label + ')';
+  const kbd = root && root.querySelector('.mig-kbd-btn');
+  if (kbd) {
+    kbd.title = 'Click to change the shortcut (currently ' + label + ')';
+    const kbdLabel = kbd.querySelector('.mig-kbd-label');
+    if (kbdLabel) kbdLabel.textContent = label;
+  }
+}
+
+// The platform's modifier names, shown in the capture overlay's hints.
+function modifierHint() {
+  return isMac() ? 'Control / Option / ⌘' : 'Ctrl / Alt';
+}
+
+// Drop any saved override so the shortcut falls back to the config.js default.
+function resetShortcut() {
+  store.set('shortcut', null);
+  refreshShortcutLabel();
+}
+
+// Capture-the-next-combo flow. Works whether the gallery is open or closed:
+// shows a small overlay, listens for one non-modifier keypress, validates it,
+// and persists it. Esc or a backdrop click cancels; the reset link restores the
+// config.js default.
+function beginCaptureShortcut() {
+  if (document.querySelector('.mig-capture')) return;
+  ensureStyle();
+
+  const defaultLabel = shortcutLabel(SHORTCUT, isMac());
+  const overlay = document.createElement('div');
+  overlay.className = 'mig-capture';
+  overlay.innerHTML = `
+<div class="mig-capture-box">
+  <div class="mig-capture-title">Press the new gallery shortcut</div>
+  <div class="mig-capture-hint">Hold ${modifierHint()} and a key. Esc to cancel.</div>
+  <div class="mig-capture-preview">…</div>
+  <button class="mig-capture-reset" type="button">Reset to default (${defaultLabel})</button>
+</div>`;
+  const preview = overlay.querySelector('.mig-capture-preview');
+
+  function cleanup() {
+    capturing = false;
+    document.removeEventListener('keydown', onCap, true);
+    overlay.remove();
+  }
+  // Show a confirmation, stop listening, and dismiss after a beat. Shared by
+  // the save and reset paths.
+  function confirmAndClose(message) {
+    preview.textContent = message;
+    document.removeEventListener('keydown', onCap, true);
+    setTimeout(cleanup, 900);
+  }
+  function onCap(e) {
+    e.preventDefault();
+    e.stopPropagation();
+    // Bare Escape cancels; Esc-with-modifiers is a legitimate shortcut.
+    if (e.code === 'Escape' && !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey) {
+      cleanup();
+      return;
+    }
+    if (isModifierKey(e.code)) {
+      preview.textContent = shortcutLabel(shortcutFromEvent(e), isMac()) + '…';
+      return;
+    }
+    const sc = shortcutFromEvent(e);
+    if (!isValidShortcut(sc)) {
+      preview.textContent = 'Add ' + modifierHint() + ' — a bare key would clash with normal page use';
+      return;
+    }
+    store.set('shortcut', sc);
+    refreshShortcutLabel();
+    confirmAndClose('Saved: ' + shortcutLabel(sc, isMac()));
+  }
+
+  overlay.querySelector('.mig-capture-reset').addEventListener('click', () => {
+    resetShortcut();
+    confirmAndClose('Reset to default: ' + defaultLabel);
+  });
+  overlay.addEventListener('click', (e) => {
+    if (e.target === overlay) cleanup();
+  });
+  capturing = true;
+  document.addEventListener('keydown', onCap, true);
+  document.documentElement.appendChild(overlay);
+}
+
+// The capture overlay's styles live in the gallery stylesheet, which only
+// exists once build() has run. If the user invokes capture from the menu
+// before ever opening the gallery, inject just the overlay styles on demand.
+function ensureStyle() {
+  if (document.getElementById('mig-style') || document.getElementById('mig-capture-style')) return;
+  const s = document.createElement('style');
+  s.id = 'mig-capture-style';
+  s.textContent = captureCss();
+  (document.head || document.documentElement).appendChild(s);
 }
 
 // ---------- entry point ----------
@@ -619,6 +762,8 @@ export function init() {
   document.addEventListener('keydown', onKeyDown, true);
   if (SHOW_LAUNCH_BUTTON) createLauncher();
   if (typeof GM_registerMenuCommand === 'function') {
-    GM_registerMenuCommand('Open Image Gallery (' + shortcutLabel(SHORTCUT, isMac()) + ')', toggle);
+    GM_registerMenuCommand('Open Image Gallery (' + shortcutLabel(currentShortcut(), isMac()) + ')', toggle);
+    GM_registerMenuCommand('Set gallery shortcut…', beginCaptureShortcut);
+    GM_registerMenuCommand('Reset gallery shortcut to default', resetShortcut);
   }
 }

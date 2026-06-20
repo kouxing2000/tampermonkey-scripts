@@ -168,6 +168,68 @@ test('batch "Download" saves every selected image via GM_download', async ({ pag
     .toBeGreaterThanOrEqual(6);
 });
 
+test('rebinding the shortcut via the top-bar button takes effect immediately', async ({ page }) => {
+  await page.locator('.mig-launch').click();
+  await expect(page.locator('.mig-root')).toBeVisible();
+  // Open the capture overlay and press a new valid combo (Ctrl+Alt+1).
+  await page.locator('.mig-kbd-btn').click();
+  await expect(page.locator('.mig-capture')).toBeVisible();
+  await page.keyboard.press('Control+Alt+Digit1');
+  await expect(page.locator('.mig-capture-preview')).toContainText('Saved');
+  await expect(page.locator('.mig-capture')).toHaveCount(0); // auto-dismisses
+  // The top-bar button shows the live binding so users can see/read it.
+  await expect(page.locator('.mig-kbd-label')).toHaveText(/\+1$/);
+
+  // The new combo now toggles; the old default (Ctrl+Alt+G) is inert.
+  await page.keyboard.press('Control+Alt+Digit1');
+  await expect(page.locator('.mig-root')).toBeHidden();
+  await page.keyboard.press('Control+Alt+KeyG');
+  await expect(page.locator('.mig-root')).toBeHidden();
+  await page.keyboard.press('Control+Alt+Digit1');
+  await expect(page.locator('.mig-root')).toBeVisible();
+
+  // Launcher tooltip reflects the new binding.
+  await expect(page.locator('.mig-launch')).toHaveAttribute('title', /\+1\)$/);
+});
+
+test('reset restores the default shortcut', async ({ page }) => {
+  await page.locator('.mig-launch').click();
+  // Rebind away from the default first.
+  await page.locator('.mig-kbd-btn').click();
+  await page.keyboard.press('Control+Alt+Digit1');
+  await expect(page.locator('.mig-capture')).toHaveCount(0);
+  await expect(page.locator('.mig-kbd-label')).toHaveText(/\+1$/);
+
+  // Reopen the overlay and click "Reset to default".
+  await page.locator('.mig-kbd-btn').click();
+  await page.locator('.mig-capture-reset').click();
+  await expect(page.locator('.mig-capture-preview')).toContainText('Reset');
+  await expect(page.locator('.mig-capture')).toHaveCount(0);
+  await expect(page.locator('.mig-kbd-label')).toHaveText(/\+G$/);
+
+  // The custom combo is now inert; the default toggles again.
+  await page.keyboard.press('Control+Alt+Digit1');
+  await expect(page.locator('.mig-root')).toBeVisible();
+  await page.keyboard.press('Control+Alt+KeyG');
+  await expect(page.locator('.mig-root')).toBeHidden();
+});
+
+test('the rebind overlay rejects a bare key and cancels on Escape', async ({ page }) => {
+  await page.locator('.mig-launch').click();
+  await page.locator('.mig-kbd-btn').click();
+  await expect(page.locator('.mig-capture')).toBeVisible();
+  // A modifier-less letter would fire while typing, so it is refused...
+  await page.keyboard.press('KeyJ');
+  await expect(page.locator('.mig-capture-preview')).toContainText('Add');
+  await expect(page.locator('.mig-capture')).toBeVisible();
+  // ...and bare Escape cancels without changing the binding (gallery stays open).
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.mig-capture')).toHaveCount(0);
+  await expect(page.locator('.mig-root')).toBeVisible();
+  await page.keyboard.press('Control+Alt+KeyG'); // default still works
+  await expect(page.locator('.mig-root')).toBeHidden();
+});
+
 test('lightbox shows a working download button', async ({ page }) => {
   await page.evaluate(() => {
     window.GM_download = (o) => {

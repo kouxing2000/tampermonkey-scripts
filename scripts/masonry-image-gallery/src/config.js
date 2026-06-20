@@ -2,7 +2,11 @@
 //  CONFIG  —  edit these values, nothing else needed
 // ============================================================
 
-// Keyboard shortcut to open/close the gallery.
+// DEFAULT keyboard shortcut to open/close the gallery. Users can rebind it at
+// runtime without a rebuild — Tampermonkey menu -> "Set gallery shortcut…", or
+// the keyboard button in the gallery top bar — and the choice is remembered.
+// This value is the fallback used until something is set (or after a saved
+// override is cleared).
 // Set which modifiers must be held, and the physical key (e.code).
 // Mac note: "alt" = Option, "meta" = Command. "code" is the physical
 // key so it's unaffected by Option remapping characters on macOS.

@@ -6,6 +6,9 @@ import {
   isSkippableDataUri,
   shortcutLabel,
   matchesShortcut,
+  isModifierKey,
+  shortcutFromEvent,
+  isValidShortcut,
   filenameFromUrl,
   uniquifyNames,
 } from '../src/core.js';
@@ -139,6 +142,77 @@ describe('matchesShortcut', () => {
   it('rejects when a required modifier is missing', () => {
     const e = { ctrlKey: false, altKey: true, shiftKey: false, metaKey: false, code: 'KeyG' };
     expect(matchesShortcut(e, sc)).toBe(false);
+  });
+});
+
+describe('isModifierKey', () => {
+  it('is true for modifier key codes', () => {
+    for (const c of ['ShiftLeft', 'ControlRight', 'AltLeft', 'MetaRight', 'OSLeft']) {
+      expect(isModifierKey(c)).toBe(true);
+    }
+  });
+  it('is false for ordinary keys', () => {
+    for (const c of ['KeyG', 'Digit1', 'F2', 'Escape', 'Space']) {
+      expect(isModifierKey(c)).toBe(false);
+    }
+  });
+});
+
+describe('shortcutFromEvent', () => {
+  it('captures the held modifiers and physical key', () => {
+    const e = { ctrlKey: true, altKey: false, shiftKey: true, metaKey: false, code: 'KeyI' };
+    expect(shortcutFromEvent(e)).toEqual({
+      ctrl: true, alt: false, shift: true, meta: false, code: 'KeyI',
+    });
+  });
+  it('coerces missing modifier flags to false', () => {
+    expect(shortcutFromEvent({ code: 'F4' })).toEqual({
+      ctrl: false, alt: false, shift: false, meta: false, code: 'F4',
+    });
+  });
+});
+
+describe('isValidShortcut', () => {
+  const sc = (o) => ({ ctrl: false, alt: false, shift: false, meta: false, ...o });
+
+  it('accepts a letter key with a non-shift modifier', () => {
+    expect(isValidShortcut(sc({ ctrl: true, alt: true, code: 'KeyG' }))).toBe(true);
+    expect(isValidShortcut(sc({ meta: true, code: 'Digit1' }))).toBe(true);
+  });
+
+  it('rejects a bare letter/digit that would fire while typing', () => {
+    expect(isValidShortcut(sc({ code: 'KeyG' }))).toBe(false);
+    expect(isValidShortcut(sc({ code: 'Digit2' }))).toBe(false);
+  });
+
+  it('rejects other bare keys that hijack normal page use', () => {
+    // Space scrolls, Enter/Tab drive forms, arrows also clash with lightbox nav.
+    for (const code of ['Space', 'Enter', 'Tab', 'ArrowLeft', 'ArrowRight',
+      'Backspace', 'Numpad5', 'NumpadEnter', 'Escape', 'Minus']) {
+      expect(isValidShortcut(sc({ code }))).toBe(false);
+    }
+  });
+
+  it('rejects shift-only on a typing key (Shift+G still types "G")', () => {
+    expect(isValidShortcut(sc({ shift: true, code: 'KeyG' }))).toBe(false);
+  });
+
+  it('accepts the function keys F1–F24 without a modifier', () => {
+    for (const code of ['F1', 'F2', 'F9', 'F12', 'F24']) {
+      expect(isValidShortcut(sc({ code }))).toBe(true);
+    }
+  });
+
+  it('still requires a modifier for non-function bare keys, but takes them with one', () => {
+    expect(isValidShortcut(sc({ code: 'Space' }))).toBe(false);
+    expect(isValidShortcut(sc({ alt: true, code: 'Space' }))).toBe(true);
+    expect(isValidShortcut(sc({ ctrl: true, code: 'ArrowLeft' }))).toBe(true);
+  });
+
+  it('rejects a modifier key on its own and malformed input', () => {
+    expect(isValidShortcut(sc({ ctrl: true, code: 'ControlLeft' }))).toBe(false);
+    expect(isValidShortcut(null)).toBe(false);
+    expect(isValidShortcut({})).toBe(false);
   });
 });
 

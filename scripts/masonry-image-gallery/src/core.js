@@ -101,6 +101,58 @@ export function matchesShortcut(e, shortcut) {
   );
 }
 
+// Physical codes that are themselves modifier keys — pressing one alone can't
+// be a shortcut, so the capture flow ignores them (and waits for the real key).
+const MODIFIER_CODES = new Set([
+  'ShiftLeft', 'ShiftRight',
+  'ControlLeft', 'ControlRight',
+  'AltLeft', 'AltRight',
+  'MetaLeft', 'MetaRight',
+  'OSLeft', 'OSRight',
+]);
+
+/**
+ * Is this physical key code a modifier key (Ctrl/Alt/Shift/Meta)?
+ * @param {string} code an e.code value
+ * @returns {boolean}
+ */
+export function isModifierKey(code) {
+  return MODIFIER_CODES.has(code);
+}
+
+/**
+ * Build a shortcut definition from a captured keyboard event.
+ * @param {KeyboardEvent|{ctrlKey:boolean,altKey:boolean,shiftKey:boolean,metaKey:boolean,code:string}} e
+ * @returns {{ctrl:boolean,alt:boolean,shift:boolean,meta:boolean,code:string}}
+ */
+export function shortcutFromEvent(e) {
+  return {
+    ctrl: !!e.ctrlKey,
+    alt: !!e.altKey,
+    shift: !!e.shiftKey,
+    meta: !!e.metaKey,
+    code: e.code,
+  };
+}
+
+/**
+ * Reject footgun shortcuts. A bare key (no Ctrl/Alt/Meta) hijacks normal page
+ * use — not just letters/digits but Space (scroll), Enter/Tab (forms), the
+ * arrows (which also collide with the lightbox nav), Numpad keys, etc. So only
+ * a small set that never fires during ordinary typing/navigation — the function
+ * keys F1–F24 — is allowed on its own; everything else needs a non-shift
+ * modifier. (Shift alone doesn't count — Shift+G still produces a typed "G".)
+ * @param {{ctrl?:boolean,alt?:boolean,shift?:boolean,meta?:boolean,code?:string}} s
+ * @returns {boolean}
+ */
+export function isValidShortcut(s) {
+  if (!s || typeof s.code !== 'string' || !s.code) return false;
+  if (isModifierKey(s.code)) return false;
+  const hasModifier = !!(s.ctrl || s.alt || s.meta);
+  const isFunctionKey = /^F([1-9]|1[0-9]|2[0-4])$/.test(s.code);
+  return hasModifier || isFunctionKey;
+}
+
 /**
  * Derive a safe, filesystem-friendly download filename from an image URL.
  * Strips query/hash, takes the last path segment, sanitises it, and ensures an
