@@ -22,8 +22,8 @@
   "devDependencies": {
     "@playwright/test": "^1.45.0",
     "jsdom": "^29.1.1",
-    "vite": "^5.4.0",
-    "vite-plugin-monkey": "^4.0.0",
-    "vitest": "^2.1.9"
+    "vite": "^8.2.0",
+    "vite-plugin-monkey": "^8.1.0",
+    "vitest": "^4.1.10"
   }
 }
